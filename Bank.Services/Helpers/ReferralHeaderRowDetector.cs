@@ -6,7 +6,7 @@ namespace Bank.Services.Helpers
 {
     public static class ReferralHeaderRowDetector
     {
-        private const int MaxScanRows = 30;
+        internal const int MaxScanRows = 30;
         private const double DataDigitFractionThreshold = 0.4;
         private const int MinNonEmptyCellsForData = 2;
 
@@ -15,15 +15,24 @@ namespace Bank.Services.Helpers
         {
             var scanLimit = Math.Min(rows.Count, MaxScanRows);
 
+            // Prefer corroborated headers over a single label in a title or preamble.
+            var firstLabel = -1;
+            var numericFallback = -1;
             for (var i = 0; i < scanLimit; i++)
             {
-                if (IsLikelyDataRow(rows[i]))
-                {
-                    return i == 0 ? 0 : i - 1;
-                }
+                var score = ReferralColumnSuggestor.HeaderScore(rows[i]);
+                if (score >= 2) return i;
+                if (score == 1 && firstLabel < 0) firstLabel = i;
+
+                if (numericFallback < 0 && IsLikelyDataRow(rows[i])) numericFallback = Math.Max(0, i - 1);
+
+                // Don't search past a text-heavy plate record for a later header or numeric row.
+                if (i > 0 && score == 0 && rows[i].Any(PlateColumnDetector.LooksLikePlate) &&
+                    rows[i].Count(cell => !string.IsNullOrWhiteSpace(cell)) >= MinNonEmptyCellsForData)
+                    return firstLabel >= 0 ? firstLabel : Math.Max(0, i - 1);
             }
 
-            return 0;
+            return firstLabel >= 0 ? firstLabel : Math.Max(0, numericFallback);
         }
 
         private static bool IsLikelyDataRow(List<string?> row)

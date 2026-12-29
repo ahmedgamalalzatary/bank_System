@@ -15,9 +15,10 @@ namespace Bank.Services.Helpers
 
     public static class ExcelSheetReader
     {
-        private const int MaxSampleRows = 5;
-        private const int MaxHeaderScanRows = 30;
-        private const int MaxBufferedRows = MaxHeaderScanRows + MaxSampleRows + 1;
+        internal const int MaxSampleRows = 30;
+        internal const int PlateSampleRows = 5;
+        // Reuse the original buffer even when suggesting from a larger sample.
+        private const int MaxBufferedRows = ReferralHeaderRowDetector.MaxScanRows + PlateSampleRows + 1;
 
         private static bool IsSheetHidden(IExcelDataReader reader) =>
             string.Equals(reader.VisibleState, "hidden", StringComparison.OrdinalIgnoreCase) ||

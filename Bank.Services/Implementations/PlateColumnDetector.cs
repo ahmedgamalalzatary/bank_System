@@ -25,6 +25,10 @@ public class PlateColumnDetector : IPlateColumnDetector
 
     private const double MinMatchRatio = 0.8;
 
+    internal static bool LooksLikePlate(string? value) =>
+        value is { Length: > 0 and <= 30 } && value.Any(char.IsDigit) &&
+        GeneralPlatePattern.IsMatch(StripSeparators(value));
+
     public int? DetectPlateColumn(IReadOnlyList<string?> headerRow, IEnumerable<IReadOnlyList<string?>> sampleDataRows)
     {
         var samples = sampleDataRows as IReadOnlyList<IReadOnlyList<string?>> ?? sampleDataRows.ToList();

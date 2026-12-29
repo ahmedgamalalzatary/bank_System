@@ -327,8 +327,10 @@ public class ReferralJobService : IReferralJobService
 
         var sheetDtos = sheets.Select(s =>
         {
-            var plateColumn = _columnDetector.DetectPlateColumn(s.Headers, s.SampleRows);
-            var (colorHeader, vehicleTypeHeader, modelHeader) = ReferralColumnSuggestor.SuggestDefaults(s.Headers);
+            var plateColumn = _columnDetector.DetectPlateColumn(s.Headers, s.SampleRows.Take(ExcelSheetReader.PlateSampleRows));
+            ReferralColumnSuggestor.ResolveDuplicateHeaders(s.Headers);
+            var (colorHeader, vehicleTypeHeader, modelHeader) =
+                ReferralColumnSuggestor.SuggestDefaults(s.Headers, s.SampleRows, plateColumn);
             var suggestions = new SuggestedReferralColumnsDto(plateColumn, colorHeader, vehicleTypeHeader, modelHeader);
             return new SheetInfoDto(s.Index, s.Name, s.RowCount, s.Headers, suggestions, s.HeaderRowIndex);
         }).ToList();
@@ -459,6 +461,7 @@ public class ReferralJobService : IReferralJobService
                 continue;
             }
 
+            ReferralColumnSuggestor.ResolveDuplicateHeaders(headerRow);
             var dataRows = sheet.Rows.Skip(headerRowIdx + 1);
 
             foreach (var dataRow in dataRows)
