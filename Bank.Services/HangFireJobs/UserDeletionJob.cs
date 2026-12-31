@@ -75,8 +75,9 @@ public class UserDeletionJob
         await _db.RecordingArchivePlates.Where(a => a.UserId == userId).ExecuteDeleteAsync(ct);
 
         // 3) التشييك: الجلسات (اللوحات بالـ cascade) وسجلات اللايف والتشييك اليدوي
-        await _db.CheckSessions.Where(s => s.UserId == userId).ExecuteDeleteAsync(ct);
-        await _db.LiveCheckLogs.Where(l => l.UserId == userId).ExecuteDeleteAsync(ct);
+        // IgnoreQueryFilters: المحذوف حذف ناعم كمان بيتمسح نهائي مع اليوزر
+        await _db.CheckSessions.IgnoreQueryFilters().Where(s => s.UserId == userId).ExecuteDeleteAsync(ct);
+        await _db.LiveCheckLogs.IgnoreQueryFilters().Where(l => l.UserId == userId).ExecuteDeleteAsync(ct);
         await _db.Set<ManualCheck>().Where(m => m.UserId == userId).ExecuteDeleteAsync(ct);
 
         // 4) ملفات التشيك اللي لسه باسمه (check_plates بالـ cascade)

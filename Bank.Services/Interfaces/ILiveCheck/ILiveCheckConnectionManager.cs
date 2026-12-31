@@ -34,6 +34,27 @@ public class LiveCheckConnectionState
     public DateTime? LastChunkAt { get; set; }
     public DateTime? LastPlateAt { get; set; }
     public volatile bool StopRequested;
+
+    // تشخيص (خطة 2026-12-31): ربط الجلسة بالموبايل والـ AI + اللي الباك إند لاحظه بنفسه.
+    public LiveClientInfo? Client { get; set; }
+    public string? AiSessionId { get; set; }
+    public int Heartbeats;
+    public DateTime? LastHeartbeatAt { get; set; }
+    public volatile bool HeartbeatMissing;              // الموبايل كان بيبعت نبض ووقف ≥ 15 ثانية
+    public volatile bool NoAudioFromPhone;              // الصوت وقف يوصل ≥ 5 ثواني (الـ watchdog)
+    public int AudioGaps;
+    public double LongestGapSeconds;
+    public long ZeroChunks;                             // chunks كلها أصفار (الميكروفون مكتوم)
+    public long SlowForwards;                           // إرسال chunk للـ AI أخد أكتر من 500ms
+    public long MaxForwardMs;
+    public long ForwardErrors;
+    public int AiWarnings;
+    public int PlatesRepeated;
+    public double ZeroSeconds;                          // من إحصائيات الـ AI
+    public double LongestZeroSeconds;
+    public int ReportsInWindow;                         // حد لرسايل ReportEvent (30 كل 10 ثواني)
+    public DateTime ReportWindowStart = DateTime.UtcNow;
+    public string? CloseReason { get; set; }
 }
 
 public interface ILiveCheckConnectionManager
@@ -43,4 +64,6 @@ public interface ILiveCheckConnectionManager
     void Remove(string connectionId);
     bool TryRemove(string connectionId, [NotNullWhen(true)] out LiveCheckConnectionState? state);
     bool RemoveIfSame(string connectionId, LiveCheckConnectionState state);
+    // كل الجلسات الشغالة دلوقتي (للـ watchdog: الصوت وقف يوصل / النبض اختفى)
+    IReadOnlyList<KeyValuePair<string, LiveCheckConnectionState>> Snapshot();
 }

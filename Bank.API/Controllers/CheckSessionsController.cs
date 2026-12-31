@@ -163,7 +163,23 @@ public class CheckSessionsController : ControllerBase
         return result.StatusCode == 409 ? Conflict(result) : NotFound(result);
     }
 
-    /// <summary>"مسح كل التسجيلات" — حذف نهائي لكل جلسات التشييك في الـ scope.</summary>
+    /// <summary>سجل تشخيص الجلسة من الموبايل (JSONL في الـ body، من غير صوت) — خطة 2026-12-31.</summary>
+    [HttpPost("{sessionId:guid}/client-log")]
+    [RequestSizeLimit(6_000_000)]
+    [ProducesResponseType(typeof(ApiResponse<bool>), 200)]
+    [ProducesResponseType(typeof(ApiResponse<object>), 404)]
+    [ProducesResponseType(typeof(ApiResponse<object>), 413)]
+    public async Task<IActionResult> UploadClientLog(Guid sessionId, [FromServices] ILiveDiagnosticsService diagnostics,
+        [FromQuery] string? name, CancellationToken cancellationToken)
+    {
+        using var buffer = new MemoryStream();
+        await Request.Body.CopyToAsync(buffer, cancellationToken);
+        buffer.Position = 0;
+        var result = await diagnostics.SaveClientLogAsync(sessionId, CurrentUserId, buffer, buffer.Length, name, cancellationToken);
+        return StatusCode(result.StatusCode, result);
+    }
+
+    /// <summary>"مسح كل التسجيلات" — بيختفوا عند اليوزر (حذف ناعم: محفوظين للتتبع).</summary>
     [HttpDelete]
     [ProducesResponseType(typeof(ApiResponse<int>), 200)]
     [ProducesResponseType(typeof(ApiResponse<object>), 400)]

@@ -168,8 +168,20 @@ public class LiveCheckSessionService : ILiveCheckSessionService
 
         await using var tx = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
 
-        var deleted = await row.ExecuteDeleteAsync(cancellationToken);
+        // حذف ناعم (خطة 2026-12-31): الصف بيختفي عند اليوزر بس بيفضل للتتبع
+        var now = DateTime.UtcNow;
+        var plate = await row.Select(l => l.NormalizedPlate).FirstOrDefaultAsync(cancellationToken);
+        var deleted = await row.ExecuteUpdateAsync(setters => setters
+            .SetProperty(l => l.DeletedAt, now)
+            .SetProperty(l => l.DeletedBy, userId), cancellationToken);
         if (deleted == 0) return ApiResponse<bool>.Fail("الصف غير موجود.", null, 404);
+
+        _dbContext.LiveSessionTraces.Add(new LiveSessionTrace
+        {
+            CheckSessionId = sessionId.Value, At = now, Source = "backend", Kind = "row_deleted",
+            Data = System.Text.Json.JsonSerializer.Serialize(new { id, plate, by = userId })
+        });
+        await _dbContext.SaveChangesAsync(cancellationToken);
 
         await _dbContext.CheckSessions
             .Where(s => s.Id == sessionId.Value)
@@ -871,25 +883,80 @@ public class LiveCheckSessionService : ILiveCheckSessionService
             return ApiResponse<bool>.Fail("فيه جلسة تشييك شغالة دلوقتي — أوقفها الأول قبل الحذف.", null, 409);
         }
 
-       await _unit.Repository<CheckSession>().RemoveAsync(session);
-        await _unit.CompleteAsync();
+        await SoftDeleteSessionsAsync(new List<Guid> { sessionId }, userId, "session_deleted", cancellationToken);
 
-        _logger.LogInformation("CheckSession {SessionId} deleted by user {UserId}", sessionId, userId);
+        _logger.LogInformation("CheckSession {SessionId} deleted (soft) by user {UserId}", sessionId, userId);
         return ApiResponse<bool>.SuccessResponse(true);
     }
 
     public async Task<ApiResponse<int>> DeleteAllAsync(Guid userId, CancellationToken cancellationToken = default)
     {
-        var query = _dbContext.CheckSessions.Where(s => s.UserId == userId);
+        var ids = await _dbContext.CheckSessions.Where(s => s.UserId == userId).Select(s => s.Id).ToListAsync(cancellationToken);
 
-        var count = await query.CountAsync(cancellationToken);
+        var count = ids.Count;
         if (count == 0) return ApiResponse<int>.SuccessResponse(0, "مفيش جلسات تشييك أصلاً.");
 
-        // Cascade بيشيل LiveCheckLogs تلقائيًا
-        await query.ExecuteDeleteAsync(cancellationToken);
+        await SoftDeleteSessionsAsync(ids, userId, "session_deleted_all", cancellationToken);
 
-        _logger.LogInformation("Deleted all {Count} check sessions for user {UserId}", count, userId);
+        _logger.LogInformation("Deleted (soft) all {Count} check sessions for user {UserId}", count, userId);
         return ApiResponse<int>.SuccessResponse(count, $"اتمسح {count} جلسة تشييك.");
+    }
+
+    // حذف ناعم (خطة 2026-12-31): الجلسات ولوحاتها بتختفي عند اليوزر (query filter) بس بتفضل للتتبع،
+    // ومع كل جلسة صف في live_session_traces (مين حذف وإمتى وكان فيها كام لوحة).
+    private async Task SoftDeleteSessionsAsync(List<Guid> ids, Guid userId, string kind, CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+        await using var tx = await _dbContext.Database.BeginTransactionAsync(cancellationToken);
+
+        var plates = await _dbContext.LiveCheckLogs
+            .Where(l => ids.Contains(l.CheckSessionId))
+            .GroupBy(l => l.CheckSessionId)
+            .Select(g => new { g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Key, x => x.Count, cancellationToken);
+
+        await _dbContext.LiveCheckLogs
+            .Where(l => ids.Contains(l.CheckSessionId))
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(l => l.DeletedAt, now)
+                .SetProperty(l => l.DeletedBy, userId), cancellationToken);
+
+        await _dbContext.CheckSessions
+            .Where(s => ids.Contains(s.Id))
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(s => s.DeletedAt, now)
+                .SetProperty(s => s.DeletedBy, userId), cancellationToken);
+
+        _dbContext.LiveSessionTraces.AddRange(ids.Select(id => new LiveSessionTrace
+        {
+            CheckSessionId = id, At = now, Source = "backend", Kind = kind,
+            Data = System.Text.Json.JsonSerializer.Serialize(new { by = userId, plates = plates.GetValueOrDefault(id) })
+        }));
+        await _dbContext.SaveChangesAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
+    }
+
+    public async Task SaveDiagnosticsAsync(Guid sessionId, LiveSessionDiagnostics d, CancellationToken cancellationToken = default)
+    {
+        await _dbContext.CheckSessions.IgnoreQueryFilters()
+            .Where(s => s.Id == sessionId)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(s => s.ClientSessionId, d.ClientSessionId)
+                .SetProperty(s => s.AiSessionId, d.AiSessionId)
+                .SetProperty(s => s.ClientApp, d.ClientApp)
+                .SetProperty(s => s.ClientBuild, d.ClientBuild)
+                .SetProperty(s => s.DeviceModel, d.DeviceModel)
+                .SetProperty(s => s.ChunksReceived, d.ChunksReceived)
+                .SetProperty(s => s.AudioBytes, d.AudioBytes)
+                .SetProperty(s => s.ZeroSeconds, d.ZeroSeconds)
+                .SetProperty(s => s.LongestZeroSeconds, d.LongestZeroSeconds)
+                .SetProperty(s => s.AudioGaps, d.AudioGaps)
+                .SetProperty(s => s.LongestGapSeconds, d.LongestGapSeconds)
+                .SetProperty(s => s.AiWarnings, d.AiWarnings)
+                .SetProperty(s => s.PlatesRepeated, d.PlatesRepeated)
+                .SetProperty(s => s.Heartbeats, d.Heartbeats)
+                .SetProperty(s => s.CloseReason, d.CloseReason),
+                cancellationToken);
     }
     // كل لوحات اللي يشوفها اليوزر (نفس نطاق GetAllAsync: جروب أو مستقل)
     private IQueryable<LiveCheckLog> GetScopedLogsQuery(Guid userId)
@@ -1208,6 +1275,7 @@ public class LiveCheckSessionService : ILiveCheckSessionService
     {
         var existingNames = new HashSet<string>(
             await _dbContext.CheckSessions.AsNoTracking()
+                .IgnoreQueryFilters()   // المحذوف حذف ناعم لسه شايل اسمه (UX_CheckSessions_DisplayName_PerUser)
                 .Where(s => s.UserId == userId && s.DisplayName.StartsWith(baseName))
                 .Select(s => s.DisplayName)
                 .ToListAsync(cancellationToken));

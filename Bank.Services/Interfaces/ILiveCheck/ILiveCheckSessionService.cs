@@ -35,6 +35,9 @@ public interface ILiveCheckSessionService
         CancellationToken cancellationToken = default);
 
     Task CompleteSessionAsync(Guid sessionId, CancellationToken cancellationToken = default);
+
+    // ملخص تشخيص الجلسة عند الإغلاق (خطة 2026-12-31) — أعمدة check_sessions
+    Task SaveDiagnosticsAsync(Guid sessionId, LiveSessionDiagnostics diagnostics, CancellationToken cancellationToken = default);
     Task MarkSessionFailedAsync(Guid sessionId, string error, CancellationToken cancellationToken = default);
 
     // ⭐ الميثودز دي REST عادية (تاريخ، نتائج، تصدير، حذف)

@@ -30,5 +30,26 @@ public class CheckSession : BaseEntity
     public DateTime StartedAt { get; set; } = DateTime.UtcNow;
     public DateTime? EndedAt { get; set; }
 
+    // تشخيص الجلسة (خطة 2026-12-31) — بيتملى عند إغلاق الجلسة؛ التفاصيل في live_session_traces.
+    public string? ClientSessionId { get; set; }   // من الموبايل (اسم ملف السجل على الموبايل)
+    public string? AiSessionId { get; set; }       // sid فولدر الجلسة على سيرفر الـ AI
+    public string? ClientApp { get; set; }
+    public string? ClientBuild { get; set; }
+    public string? DeviceModel { get; set; }
+    public long ChunksReceived { get; set; }
+    public long AudioBytes { get; set; }
+    public double ZeroSeconds { get; set; }        // صوت أصفار بالظبط (الميكروفون مكتوم) حسب الـ AI
+    public double LongestZeroSeconds { get; set; }
+    public int AudioGaps { get; set; }             // مرات الصوت وقف يوصل من الموبايل ≥ 5 ثواني
+    public double LongestGapSeconds { get; set; }
+    public int AiWarnings { get; set; }
+    public int PlatesRepeated { get; set; }        // لوحة اتقالت تاني في نفس الجلسة (الـ AI مابيبعتهاش)
+    public int Heartbeats { get; set; }
+    public string? CloseReason { get; set; }
+
+    // حذف ناعم: الجلسة بتختفي عند اليوزر بس بتفضل في الداتابيز للتتبع.
+    public DateTime? DeletedAt { get; set; }
+    public Guid? DeletedBy { get; set; }
+
     public virtual ICollection<LiveCheckLog> Logs { get; set; } = new List<LiveCheckLog>();
 }

@@ -30,6 +30,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, IdentityRole<Guid
     public DbSet<ReferralPlate> ReferralPlates => Set<ReferralPlate>();
     public DbSet<RecordingGpsPoint> RecordingGpsPoints => Set<RecordingGpsPoint>(); 
     public DbSet<CheckSession> CheckSessions => Set<CheckSession>();
+    public DbSet<LiveSessionTrace> LiveSessionTraces => Set<LiveSessionTrace>();
     public DbSet<RecordingArchivePlate> RecordingArchivePlates
     => Set<RecordingArchivePlate>();
  

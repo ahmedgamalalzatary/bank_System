@@ -170,6 +170,13 @@ namespace Bank.API.Services
             services.AddScoped<ILiveCheckAiConnector,WebSocketLiveCheckAiConnector>();
 
             services.AddScoped<ILiveCheckSessionService,LiveCheckSessionService>();
+            // تشخيص التشييك اللحظي (خطة 2026-12-31)
+            services.AddScoped<ILiveDiagnosticsService, LiveDiagnosticsService>();
+            services.AddSingleton<Bank.API.Services.LiveDiagnostics.LiveTraceWriter>();
+            services.AddSingleton<Bank.API.Services.LiveDiagnostics.ILiveTraceWriter>(sp =>
+                sp.GetRequiredService<Bank.API.Services.LiveDiagnostics.LiveTraceWriter>());
+            services.AddHostedService(sp => sp.GetRequiredService<Bank.API.Services.LiveDiagnostics.LiveTraceWriter>());
+            services.AddHostedService<Bank.API.Services.LiveDiagnostics.LiveSessionWatchdog>();
 
             services.AddSingleton<IGoogleDriveClient, GoogleDriveClient>();     // Singleton: بدون DB، حالة الربط في الذاكرة
             services.AddSingleton<ICertificateExtractor, CertificateExtractor>(); // Singleton: Pool لمحركات OCR

@@ -756,9 +756,71 @@ namespace Bank.DAL.Migrations
                         .HasColumnName("id")
                         .HasDefaultValueSql("gen_random_uuid()");
 
+                    b.Property<string>("AiSessionId")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("ai_session_id");
+
+                    b.Property<int>("AiWarnings")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("ai_warnings");
+
+                    b.Property<long>("AudioBytes")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("audio_bytes");
+
+                    b.Property<int>("AudioGaps")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("audio_gaps");
+
                     b.Property<Guid?>("CheckFileId")
                         .HasColumnType("uuid")
                         .HasColumnName("check_file_id");
+
+                    b.Property<long>("ChunksReceived")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasDefaultValue(0L)
+                        .HasColumnName("chunks_received");
+
+                    b.Property<string>("ClientApp")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("client_app");
+
+                    b.Property<string>("ClientBuild")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("client_build");
+
+                    b.Property<string>("ClientSessionId")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("client_session_id");
+
+                    b.Property<string>("CloseReason")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
+                        .HasColumnName("close_reason");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<Guid?>("DeletedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("deleted_by");
+
+                    b.Property<string>("DeviceModel")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
+                        .HasColumnName("device_model");
 
                     b.Property<string>("DisplayName")
                         .IsRequired()
@@ -784,6 +846,30 @@ namespace Bank.DAL.Migrations
                     b.Property<Guid?>("GroupId")
                         .HasColumnType("uuid")
                         .HasColumnName("group_id");
+
+                    b.Property<int>("Heartbeats")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("heartbeats");
+
+                    b.Property<double>("LongestGapSeconds")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("double precision")
+                        .HasDefaultValue(0.0)
+                        .HasColumnName("longest_gap_seconds");
+
+                    b.Property<double>("LongestZeroSeconds")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("double precision")
+                        .HasDefaultValue(0.0)
+                        .HasColumnName("longest_zero_seconds");
+
+                    b.Property<int>("PlatesRepeated")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("plates_repeated");
 
                     b.Property<string>("ProcessingError")
                         .HasColumnType("text")
@@ -823,7 +909,15 @@ namespace Bank.DAL.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("user_id");
 
+                    b.Property<double>("ZeroSeconds")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("double precision")
+                        .HasDefaultValue(0.0)
+                        .HasColumnName("zero_seconds");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("AiSessionId");
 
                     b.HasIndex("CheckFileId");
 
@@ -1097,6 +1191,14 @@ namespace Bank.DAL.Migrations
                         .HasColumnName("checked_at")
                         .HasDefaultValueSql("now()");
 
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
+                    b.Property<Guid?>("DeletedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("deleted_by");
+
                     b.Property<string>("District")
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)")
@@ -1168,6 +1270,48 @@ namespace Bank.DAL.Migrations
                     b.HasIndex("UserId", "CheckedAt");
 
                     b.ToTable("live_check_logs", (string)null);
+                });
+
+            modelBuilder.Entity("Bank.DAL.Models.SystemModels.LiveSessionTrace", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("At")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("at");
+
+                    b.Property<Guid>("CheckSessionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("check_session_id");
+
+                    b.Property<string>("Data")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("data");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("source");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("At");
+
+                    b.HasIndex("CheckSessionId", "At");
+
+                    b.ToTable("live_session_traces", (string)null);
                 });
 
             modelBuilder.Entity("Bank.DAL.Models.SystemModels.ManualCheck", b =>
@@ -2441,6 +2585,17 @@ namespace Bank.DAL.Migrations
                     b.Navigation("MatchedCheckPlate");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Bank.DAL.Models.SystemModels.LiveSessionTrace", b =>
+                {
+                    b.HasOne("Bank.DAL.Models.SystemModels.CheckSession", "CheckSession")
+                        .WithMany()
+                        .HasForeignKey("CheckSessionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CheckSession");
                 });
 
             modelBuilder.Entity("Bank.DAL.Models.SystemModels.ManualCheck", b =>

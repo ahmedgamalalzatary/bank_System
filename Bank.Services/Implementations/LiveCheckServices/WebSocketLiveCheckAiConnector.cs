@@ -35,10 +35,12 @@ public class WebSocketLiveCheckAiConnector : ILiveCheckAiConnector
         _loggerFactory = loggerFactory;
     }
 
-    public async Task<ILiveCheckAiSession> StartSessionAsync(Guid sessionId, CancellationToken cancellationToken = default)
+    public async Task<ILiveCheckAiSession> StartSessionAsync(Guid sessionId, CancellationToken cancellationToken = default,
+        Guid? userId = null, LiveClientInfo? client = null)
     {
         var url = _configuration["LiveCheckAi:WebSocketUrl"]
             ?? throw new InvalidOperationException("LiveCheckAi:WebSocketUrl مش متظبطة في appsettings.");
+        url = WithSessionIds(url, sessionId, userId, client);
 
         var socket = new ClientWebSocket();
         try
@@ -53,6 +55,22 @@ public class WebSocketLiveCheckAiConnector : ILiveCheckAiConnector
             socket.Dispose();
             throw;
         }
+    }
+
+    // ?token=... موجود أصلًا في الرابط — بنضيف bsid/uid/app/build/device (الـ AI بيحفظهم مع الجلسة).
+    internal static string WithSessionIds(string url, Guid sessionId, Guid? userId, LiveClientInfo? client)
+    {
+        var parts = new List<string> { "bsid=" + sessionId.ToString("D") };
+        if (userId.HasValue) parts.Add("uid=" + userId.Value.ToString("D"));
+        void Add(string name, string? value)
+        {
+            if (!string.IsNullOrWhiteSpace(value))
+                parts.Add(name + "=" + Uri.EscapeDataString(value.Length > 120 ? value[..120] : value));
+        }
+        Add("app", client?.App);
+        Add("build", client?.Build);
+        Add("device", client?.Device);
+        return url + (url.Contains('?') ? "&" : "?") + string.Join("&", parts);
     }
 }
 
@@ -203,6 +221,15 @@ public class WebSocketLiveCheckAiSession : ILiveCheckAiSession
 
                 case "error":
                     _logger.LogWarning("[LiveCheck][AI] AI reported an error: Session={SessionId} Message={Message}", _sessionId, message.Message);
+                    yield return Diagnostic(message, json, timestamp);
+                    break;
+
+                // تشخيص (خطة 2026-12-31): الـ Hub بيحفظها في live_session_traces وبيبعت التحذيرات للموبايل
+                case "session_info":
+                case "warning":
+                case "plate_repeat":
+                case "stats":
+                    yield return Diagnostic(message, json, timestamp);
                     break;
 
                 default:
@@ -261,6 +288,9 @@ public class WebSocketLiveCheckAiSession : ILiveCheckAiSession
 
     private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
 
+    private static AiDiagnosticEvent Diagnostic(AiRawMessage m, string json, int timestamp) =>
+        new(m.Type!.ToLowerInvariant(), m.Code, m.Sid, m.Plate, m.Seconds, m.SinceMs, json, timestamp);
+
     private record AiRawMessage(
         [property: JsonPropertyName("type")] string? Type,
         [property: JsonPropertyName("plate_number")] string? PlateNumber,
@@ -268,5 +298,10 @@ public class WebSocketLiveCheckAiSession : ILiveCheckAiSession
         [property: JsonPropertyName("old_plate_number")] string? OldPlateNumber,
         [property: JsonPropertyName("vehicle_type")] string? VehicleType,
         [property: JsonPropertyName("timestamp_ms")] int? TimestampMs,
-        [property: JsonPropertyName("message")] string? Message);
+        [property: JsonPropertyName("message")] string? Message,
+        [property: JsonPropertyName("code")] string? Code = null,
+        [property: JsonPropertyName("sid")] string? Sid = null,
+        [property: JsonPropertyName("plate")] string? Plate = null,
+        [property: JsonPropertyName("seconds")] double? Seconds = null,
+        [property: JsonPropertyName("since_ms")] int? SinceMs = null);
 }

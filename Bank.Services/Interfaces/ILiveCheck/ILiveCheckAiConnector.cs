@@ -28,5 +28,8 @@ public interface ILiveCheckAiSession : IAsyncDisposable
 
 public interface ILiveCheckAiConnector
 {
-    Task<ILiveCheckAiSession> StartSessionAsync(Guid sessionId, CancellationToken cancellationToken = default);
+    // userId / client: بيروحوا للـ AI كـ query params (bsid, uid, app, build, device) عشان جلسة الـ AI
+    // تتربط بجلسة الباك إند والموبايل (خطة 2026-12-31). سيرفر AI قديم بيتجاهلهم.
+    Task<ILiveCheckAiSession> StartSessionAsync(Guid sessionId, CancellationToken cancellationToken = default,
+        Guid? userId = null, LiveClientInfo? client = null);
 }

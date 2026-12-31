@@ -47,7 +47,7 @@ namespace Bank
         .WriteTo.File(
             path: Path.Combine(builder.Environment.ContentRootPath, "Logs", "app-log-.txt"),
             rollingInterval: RollingInterval.Day,
-            retainedFileCountLimit: 1,
+            retainedFileCountLimit: 14,   // 14 يوم (خطة تشخيص التشييك 2026-12-31؛ كان يوم واحد)
             fileSizeLimitBytes: 50 * 1024 * 1024,
             rollOnFileSizeLimit: true,
             shared: true,
@@ -169,6 +169,11 @@ namespace Bank
                 "subscription-expiry-warning",
                 job => job.RunAsync(CancellationToken.None),
                 Cron.Hourly);
+            // تتبع جلسات التشييك اللحظي: بيتمسح بعد 30 يوم (01:30 UTC يوميًا)
+            RecurringJob.AddOrUpdate<LiveTraceRetentionJob>(
+                "live-trace-retention",
+                job => job.RunAsync(CancellationToken.None),
+                "30 1 * * *");
             app.MapHub<LiveCheckHub>("/hubs/live-check");
             app.MapHub<MemberLocationHub>("/hubs/member-location");
 

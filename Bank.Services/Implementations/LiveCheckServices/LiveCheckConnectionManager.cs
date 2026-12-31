@@ -22,4 +22,6 @@ public class LiveCheckConnectionManager : ILiveCheckConnectionManager
 
     public bool RemoveIfSame(string connectionId, LiveCheckConnectionState state) =>
         _connections.TryRemove(new KeyValuePair<string, LiveCheckConnectionState>(connectionId, state));
+
+    public IReadOnlyList<KeyValuePair<string, LiveCheckConnectionState>> Snapshot() => _connections.ToArray();
 }

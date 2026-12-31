@@ -39,6 +39,28 @@ public class CheckSessionConfiguration : BaseEntityConfiguration<CheckSession>
         builder.Property(x => x.StartedAt).HasColumnName("started_at").HasDefaultValueSql("now()").IsRequired();
         builder.Property(x => x.EndedAt).HasColumnName("ended_at");
 
+        builder.Property(x => x.ClientSessionId).HasColumnName("client_session_id").HasMaxLength(64);
+        builder.Property(x => x.AiSessionId).HasColumnName("ai_session_id").HasMaxLength(32);
+        builder.Property(x => x.ClientApp).HasColumnName("client_app").HasMaxLength(40);
+        builder.Property(x => x.ClientBuild).HasColumnName("client_build").HasMaxLength(40);
+        builder.Property(x => x.DeviceModel).HasColumnName("device_model").HasMaxLength(120);
+        builder.Property(x => x.ChunksReceived).HasColumnName("chunks_received").HasDefaultValue(0L);
+        builder.Property(x => x.AudioBytes).HasColumnName("audio_bytes").HasDefaultValue(0L);
+        builder.Property(x => x.ZeroSeconds).HasColumnName("zero_seconds").HasDefaultValue(0.0);
+        builder.Property(x => x.LongestZeroSeconds).HasColumnName("longest_zero_seconds").HasDefaultValue(0.0);
+        builder.Property(x => x.AudioGaps).HasColumnName("audio_gaps").HasDefaultValue(0);
+        builder.Property(x => x.LongestGapSeconds).HasColumnName("longest_gap_seconds").HasDefaultValue(0.0);
+        builder.Property(x => x.AiWarnings).HasColumnName("ai_warnings").HasDefaultValue(0);
+        builder.Property(x => x.PlatesRepeated).HasColumnName("plates_repeated").HasDefaultValue(0);
+        builder.Property(x => x.Heartbeats).HasColumnName("heartbeats").HasDefaultValue(0);
+        builder.Property(x => x.CloseReason).HasColumnName("close_reason").HasMaxLength(60);
+        builder.Property(x => x.DeletedAt).HasColumnName("deleted_at");
+        builder.Property(x => x.DeletedBy).HasColumnName("deleted_by");
+
+        // المحذوف حذف ناعم مش بيظهر في أي query (IgnoreQueryFilters() للتتبع ولحذف اليوزر النهائي)
+        builder.HasQueryFilter(x => x.DeletedAt == null);
+        builder.HasIndex(x => x.AiSessionId);
+
         builder.HasIndex(x => new { x.UserId, x.StartedAt });
         builder.HasIndex(x => new { x.GroupId, x.StartedAt });
 

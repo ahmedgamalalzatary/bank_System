@@ -21,3 +21,15 @@ public sealed record PlateReplacementEvent(
     string NewPlateNumber,
     string? VehicleType,
     int TimestampMs) : AiPlateEvent(TimestampMs);
+
+// رسايل تشخيص من الـ AI (خطة 2026-12-31) — مش لوحات: session_info, warning, plate_repeat, stats, error.
+// Json = الرسالة زي ما وصلت (بتتحفظ في live_session_traces).
+public sealed record AiDiagnosticEvent(
+    string Type,
+    string? Code,
+    string? Sid,
+    string? Plate,
+    double? Seconds,
+    int? SinceMs,
+    string Json,
+    int TimestampMs) : AiPlateEvent(TimestampMs);

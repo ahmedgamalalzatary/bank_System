@@ -37,4 +37,8 @@ public class LiveCheckLog : BaseEntityLong
     public string? VehicleTypeInCheckFile { get; set; }     // نوع السيارة في ملف التحقق
     public Guid? AppendedToDataFileId { get; set; }
     public DateTime? AppendedAt { get; set; }
+
+    // حذف ناعم (خطة 2026-12-31): الصف بيختفي عند اليوزر بس بيفضل للتتبع.
+    public DateTime? DeletedAt { get; set; }
+    public Guid? DeletedBy { get; set; }
 }

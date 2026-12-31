@@ -38,6 +38,9 @@ public class LiveCheckLogConfiguration : BaseEntityLongConfiguration<LiveCheckLo
         builder.Property(x => x.AppendedAt).HasColumnName("appended_at");
         builder.Property(x => x.BankName).HasColumnName("bank_name");
         builder.Property(x => x.VehicleTypeInCheckFile).HasColumnName("vehicle_type_in_check_file");
+        builder.Property(x => x.DeletedAt).HasColumnName("deleted_at");
+        builder.Property(x => x.DeletedBy).HasColumnName("deleted_by");
+        builder.HasQueryFilter(x => x.DeletedAt == null);   // حذف ناعم (خطة 2026-12-31)
         builder.HasIndex(x => x.NormalizedPlate);
         builder.HasIndex(x => new { x.CheckSessionId, x.CheckedAt });
         builder.HasIndex(x => new { x.UserId, x.CheckedAt });

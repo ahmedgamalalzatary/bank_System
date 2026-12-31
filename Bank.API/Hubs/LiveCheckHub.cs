@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Bank.Services.Interfaces;
 using Bank.Services.Interfaces.ILiveCheck;
+using Bank.API.Services.LiveDiagnostics;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection;
@@ -27,16 +28,32 @@ public class LiveCheckHub : Hub
     private readonly IHubContext<LiveCheckHub> _hubContext;
     private readonly ILogger<LiveCheckHub> _logger;
     private readonly IServiceScopeFactory _scopeFactory;
+    private readonly ILiveTraceWriter _trace;
 
     private static readonly TimeSpan AiStopTimeout = TimeSpan.FromSeconds(5);
     private const string SessionNotActiveEvent = "SessionNotActive";
     private const string SessionNotActiveSentKey = "SessionNotActiveSent";
 
+    // تشخيص (خطة 2026-12-31)
+    public const string LiveWarningEvent = "LiveWarning";
+    private const int MaxReportChars = 8 * 1024;
+    private const int MaxReportsPerWindow = 30;              // ReportEvent: 30 كل 10 ثواني لكل اتصال
+    private static readonly TimeSpan ReportWindow = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan MinHeartbeatGap = TimeSpan.FromMilliseconds(900);
+    private static readonly System.Text.RegularExpressions.Regex KindPattern = new("^[a-z][a-z0-9_]{0,39}$");
+
+    // نصوص التحذير للمستخدم (صاحب المشروع وافق عليها 2026-12-31). الموبايل الجديد بيختار النص بنفسه
+    // حسب اللي شايفه (مكتوم / مكالمة / ميكروفون بلوتوث)؛ ده نص افتراضي للأكواد اللي ليها نص.
+    private static readonly Dictionary<string, string> WarningTexts = new()
+    {
+        ["audio_zero"] = "الميكروفون مستخدم من تطبيق آخر أو مكالمة",
+    };
+
     public LiveCheckHub(
         ILiveCheckSessionService sessionService, ILiveCheckAiConnector aiConnector,
         ILiveCheckConnectionManager connections, IPermissionService permissions,
         IHubContext<LiveCheckHub> hubContext, ILogger<LiveCheckHub> logger,
-        IServiceScopeFactory scopeFactory)
+        IServiceScopeFactory scopeFactory, ILiveTraceWriter trace)
     {
         _sessionService = sessionService;
         _aiConnector = aiConnector;
@@ -45,7 +62,18 @@ public class LiveCheckHub : Hub
         _hubContext = hubContext;
         _logger = logger;
         _scopeFactory = scopeFactory;
+        _trace = trace;
     }
+
+    public static Task SendWarningAsync(IClientProxy client, string code, string source, int? sinceMs, double? seconds) =>
+        client.SendAsync(LiveWarningEvent, new
+        {
+            code,
+            message = WarningTexts.GetValueOrDefault(code),
+            source,
+            sinceMs,
+            seconds
+        });
 
     public override async Task OnConnectedAsync()
     {
@@ -61,7 +89,38 @@ public class LiveCheckHub : Hub
     }
 
     // اسم المسجل والحي والشارع اختياريين — الموبايل يقدر يبعت null أو "".
-    public async Task StartSession(string? recorderName, string? district, string? street, string? excelSheetName)
+    public Task StartSession(string? recorderName, string? district, string? street, string? excelSheetName) =>
+        StartSessionCoreAsync(recorderName, district, street, excelSheetName, null, null);
+
+    // الموبايل الجديد (خطة 2026-12-31): نفس StartSession + بيانات الموبايل (JSON):
+    // {"clientSessionId","app","build","device", ...باقي client_info}. ميثود جديدة عشان الموبايل القديم
+    // (اللي بيبعت 4 arguments بس) يفضل شغال — SignalR بيرفض الاستدعاء لو عدد الـ arguments مختلف.
+    public Task StartSessionWithClient(string? recorderName, string? district, string? street, string? excelSheetName, string? clientJson)
+    {
+        LiveClientInfo? client = null;
+        if (!string.IsNullOrWhiteSpace(clientJson) && clientJson.Length <= MaxReportChars)
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(clientJson);
+                var root = doc.RootElement;
+                string? Str(string name) =>
+                    root.ValueKind == System.Text.Json.JsonValueKind.Object && root.TryGetProperty(name, out var v)
+                        && v.ValueKind == System.Text.Json.JsonValueKind.String ? Cut(v.GetString(), 120) : null;
+                client = new LiveClientInfo(Str("clientSessionId"), Str("app"), Str("build"), Str("device"));
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                _logger.LogWarning("[LiveCheck] StartSessionWithClient: bad client JSON, ignored: Conn={ConnId}", Context.ConnectionId);
+            }
+        }
+        return StartSessionCoreAsync(recorderName, district, street, excelSheetName, client, clientJson);
+    }
+
+    private static string? Cut(string? value, int max) => value is null ? null : value.Length > max ? value[..max] : value;
+
+    private async Task StartSessionCoreAsync(string? recorderName, string? district, string? street, string? excelSheetName,
+        LiveClientInfo? client, string? clientJson)
     {
         var userId = GetUserId();
         if (!await _permissions.CanCheckAsync(userId, Context.ConnectionAborted))
@@ -86,12 +145,14 @@ public class LiveCheckHub : Hub
             createdSessionId = session.Id;
 
             var sw = System.Diagnostics.Stopwatch.StartNew();
-            aiSession = await _aiConnector.StartSessionAsync(session.Id, Context.ConnectionAborted);
+            aiSession = await _aiConnector.StartSessionAsync(session.Id, Context.ConnectionAborted, userId, client);
             sw.Stop();
 
             _logger.LogInformation(
-                "[LiveCheck] Session started: Session={SessionId} User={UserId} Conn={ConnId} CheckFile={CheckFileId} AiConnectMs={Ms}",
-                session.Id, userId, Context.ConnectionId, checkFileId, sw.ElapsedMilliseconds);
+                "[LiveCheck] Session started: Session={SessionId} User={UserId} Conn={ConnId} CheckFile={CheckFileId} AiConnectMs={Ms} " +
+                "ClientSession={ClientSessionId} App={App} Build={Build} Device={Device}",
+                session.Id, userId, Context.ConnectionId, checkFileId, sw.ElapsedMilliseconds,
+                client?.ClientSessionId, client?.App, client?.Build, client?.Device);
 
             state = new LiveCheckConnectionState
             {
@@ -101,8 +162,21 @@ public class LiveCheckHub : Hub
                 CheckFileId = checkFileId,
                 District = session.District,
                 Street = session.Street,
-                AiSession = aiSession
+                AiSession = aiSession,
+                Client = client
             };
+
+            _trace.Write(session.Id, "backend", "session_start", new
+            {
+                conn = Context.ConnectionId,
+                userId,
+                checkFileId,
+                aiConnectMs = sw.ElapsedMilliseconds,
+                transport = Context.Features.Get<Microsoft.AspNetCore.Http.Connections.Features.IHttpTransportFeature>()?.TransportType.ToString(),
+                userAgent = Cut(Context.GetHttpContext()?.Request.Headers.UserAgent.ToString(), 200),
+                newClient = client is not null
+            });
+            if (clientJson is not null) _trace.WriteJson(session.Id, "app", "client_info", clientJson);
 
             _connections.Add(Context.ConnectionId, state);
             Context.Items.Remove(SessionNotActiveSentKey);
@@ -183,6 +257,7 @@ public class LiveCheckHub : Hub
         var count = Interlocked.Increment(ref state.ChunksReceived);
         Interlocked.Add(ref state.TotalAudioBytes, chunk.Length);
         var now = DateTime.UtcNow;
+        var previous = state.LastChunkAt;
         state.LastChunkAt = now;
 
         if (count == 1)
@@ -193,16 +268,92 @@ public class LiveCheckHub : Hub
                 state.SessionId, Context.ConnectionId, chunk.Length);
         }
 
+        // تشخيص (خطة 2026-12-31): فجوة وصول الصوت، chunks كلها أصفار (ميكروفون مكتوم)
+        if (previous.HasValue)
+        {
+            var gap = (now - previous.Value).TotalSeconds;
+            if (gap >= LiveDiagnosticsLimits.GapSeconds)
+            {
+                Interlocked.Increment(ref state.AudioGaps);
+                if (gap > state.LongestGapSeconds) state.LongestGapSeconds = Math.Round(gap, 1);
+            }
+        }
+        if (state.NoAudioFromPhone)
+        {
+            state.NoAudioFromPhone = false;
+            var gap = previous.HasValue ? Math.Round((now - previous.Value).TotalSeconds, 1) : 0;
+            _trace.Write(state.SessionId, "backend", "phone_audio_resumed", new { gapSeconds = gap, chunk = count });
+            await SendWarningAsync(Clients.Caller, "phone_audio_resumed", "backend", null, gap);
+        }
+        if (chunk.AsSpan().IndexOfAnyExcept((byte)0) < 0) Interlocked.Increment(ref state.ZeroChunks);
+
+        var forward = System.Diagnostics.Stopwatch.StartNew();
         try
         {
             await state.AiSession.SendAudioChunkAsync(chunk, Context.ConnectionAborted);
         }
         catch (Exception ex)
         {
+            var errors = Interlocked.Increment(ref state.ForwardErrors);
+            if (errors <= 3)
+                _trace.Write(state.SessionId, "backend", "forward_failed", new { chunk = count, error = ex.GetType().Name, ex.Message });
             _logger.LogError(ex,
                 "[LiveCheck] Failed forwarding audio chunk #{ChunkNo} ({Bytes}B): Session={SessionId} Conn={ConnId}",
                 count, chunk.Length, state.SessionId, Context.ConnectionId);
         }
+        forward.Stop();
+        var ms = forward.ElapsedMilliseconds;
+        if (ms > state.MaxForwardMs) state.MaxForwardMs = ms;
+        if (ms >= LiveDiagnosticsLimits.SlowForwardMs)
+        {
+            var slow = Interlocked.Increment(ref state.SlowForwards);
+            if (slow <= 5 || slow % 50 == 0)
+                _trace.Write(state.SessionId, "backend", "slow_forward", new { chunk = count, ms, slow });
+        }
+    }
+
+    // نبض الموبايل كل 5 ثواني (خطة 2026-12-31): حالة الميكروفون/التطبيق/البطارية/الشبكة + عدادات الصوت.
+    public Task ReportHealth(string json)
+    {
+        var state = _connections.Get(Context.ConnectionId);
+        if (state is null || string.IsNullOrEmpty(json) || json.Length > MaxReportChars) return Task.CompletedTask;
+
+        var now = DateTime.UtcNow;
+        if (state.LastHeartbeatAt.HasValue && now - state.LastHeartbeatAt.Value < MinHeartbeatGap) return Task.CompletedTask;
+        var missing = state.HeartbeatMissing;
+        var gap = state.LastHeartbeatAt.HasValue ? Math.Round((now - state.LastHeartbeatAt.Value).TotalSeconds, 1) : 0;
+        state.LastHeartbeatAt = now;
+        state.HeartbeatMissing = false;
+        Interlocked.Increment(ref state.Heartbeats);
+
+        if (missing) _trace.Write(state.SessionId, "backend", "heartbeat_back", new { gapSeconds = gap });
+        _trace.WriteJson(state.SessionId, "app", "health", json, now);
+        return Task.CompletedTask;
+    }
+
+    // حدث من الموبايل أول ما يحصل (mic_silenced، audio_mode، service_stopped، plate_shown ...).
+    public Task ReportEvent(string kind, string json)
+    {
+        var state = _connections.Get(Context.ConnectionId);
+        if (state is null || string.IsNullOrEmpty(kind) || !KindPattern.IsMatch(kind)) return Task.CompletedTask;
+        if (json is not null && json.Length > MaxReportChars) return Task.CompletedTask;
+
+        var now = DateTime.UtcNow;
+        if (now - state.ReportWindowStart > ReportWindow)
+        {
+            state.ReportWindowStart = now;
+            state.ReportsInWindow = 0;
+        }
+        var n = Interlocked.Increment(ref state.ReportsInWindow);
+        if (n > MaxReportsPerWindow)
+        {
+            if (n == MaxReportsPerWindow + 1)
+                _trace.Write(state.SessionId, "backend", "report_rate_limited", new { window = ReportWindow.TotalSeconds });
+            return Task.CompletedTask;
+        }
+
+        _trace.WriteJson(state.SessionId, "app", kind, json, now);
+        return Task.CompletedTask;
     }
 
     public Task UpdateLocation(double latitude, double longitude)
@@ -260,6 +411,12 @@ public class LiveCheckHub : Hub
         {
             await foreach (var plateEvent in state.AiSession.ReadDetectionsAsync(state.ListenCts.Token))
             {
+                if (plateEvent is AiDiagnosticEvent diag)
+                {
+                    await HandleAiDiagnosticAsync(connectionId, state, diag);
+                    continue;
+                }
+
                 // الـ loop ده عايش طول الجلسة، بعد ما scope الـ StartSession (والـ DbContext بتاعه)
                 // اتقفل — فكل حدث بياخد scope جديد بدل _sessionService بتاع الـ Hub.
                 using var scope = _scopeFactory.CreateScope();
@@ -295,6 +452,14 @@ public class LiveCheckHub : Hub
                 }
 
                 await _hubContext.Clients.Client(connectionId).SendAsync("PlateChecked", result);
+                _trace.Write(state.SessionId, "backend", "plate_sent", new
+                {
+                    id = result.Id,
+                    plate = result.NormalizedPlate,
+                    matched = result.IsMatched,
+                    aiType = plateEvent.GetType().Name,
+                    aiMs = plateEvent.TimestampMs
+                });
 
                 var plateCount = Interlocked.Increment(ref state.PlatesSentCount);
                 state.LastPlateAt = DateTime.UtcNow;
@@ -374,8 +539,57 @@ public class LiveCheckHub : Hub
         }
     }
 
+    // رسايل التشخيص من الـ AI (خطة 2026-12-31): كلها بتتحفظ؛ التحذيرات بتروح للموبايل كـ LiveWarning.
+    private async Task HandleAiDiagnosticAsync(string connectionId, LiveCheckConnectionState state, AiDiagnosticEvent diag)
+    {
+        var kind = diag.Type == "warning" && !string.IsNullOrEmpty(diag.Code) ? diag.Code : diag.Type;
+        _trace.WriteJson(state.SessionId, "ai", kind, diag.Json);
+
+        switch (diag.Type)
+        {
+            case "session_info":
+                state.AiSessionId = Cut(diag.Sid, 32);
+                _logger.LogInformation("[LiveCheck] AI session: Session={SessionId} AiSid={AiSid}", state.SessionId, state.AiSessionId);
+                break;
+
+            case "warning" when !string.IsNullOrEmpty(diag.Code):
+                Interlocked.Increment(ref state.AiWarnings);
+                if (diag.Code is "audio_zero" or "audio_back" && diag.Seconds > state.LongestZeroSeconds)
+                    state.LongestZeroSeconds = diag.Seconds.Value;
+                _logger.LogWarning("[LiveCheck] AI warning {Code}: Session={SessionId} SinceMs={SinceMs} Seconds={Seconds}",
+                    diag.Code, state.SessionId, diag.SinceMs, diag.Seconds);
+                try
+                {
+                    await SendWarningAsync(_hubContext.Clients.Client(connectionId), diag.Code!, "ai", diag.SinceMs, diag.Seconds);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "[LiveCheck] Failed to send LiveWarning: Session={SessionId}", state.SessionId);
+                }
+                break;
+
+            case "plate_repeat":
+                // صاحب المشروع (2026-12-31): التكرار مايظهرش لليوزر — بيتسجّل بس
+                Interlocked.Increment(ref state.PlatesRepeated);
+                break;
+
+            case "stats":
+                try
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(diag.Json);
+                    if (doc.RootElement.TryGetProperty("zero_s", out var z) && z.TryGetDouble(out var zero))
+                        state.ZeroSeconds = zero;
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                }
+                break;
+        }
+    }
+
     private async Task FinalizeSessionAsync(string connectionId, LiveCheckConnectionState state, string closeReason = "Unknown")
     {
+        state.CloseReason = closeReason;
         var flushTimedOut = false;
         try
         {
@@ -426,6 +640,9 @@ public class LiveCheckHub : Hub
             // 4) تحديث حالة الجلسة في الداتابيز
             if (!state.Failed)
                 await _sessionService.CompleteSessionAsync(state.SessionId, CancellationToken.None);
+
+            // 5) ملخص التشخيص (خطة 2026-12-31) — بعد الـ flush عشان آخر إحصائيات الـ AI توصل
+            await SaveDiagnosticsAsync(connectionId, state, closeReason, flushTimedOut);
         }
         finally
         {
@@ -446,6 +663,50 @@ public class LiveCheckHub : Hub
                 state.SessionId, state.UserId, connectionId, closeReason,
                 durationSec, state.ChunksReceived, audioKb, state.PlatesSentCount,
                 sinceLastChunkSec, sinceLastPlateSec, flushTimedOut, state.Failed);
+        }
+    }
+
+    private async Task SaveDiagnosticsAsync(string connectionId, LiveCheckConnectionState state, string closeReason, bool flushTimedOut)
+    {
+        var now = DateTime.UtcNow;
+        var lastChunkAgo = state.LastChunkAt.HasValue ? Math.Round((now - state.LastChunkAt.Value).TotalSeconds, 1) : (double?)null;
+        _trace.Write(state.SessionId, "backend", "session_end", new
+        {
+            conn = connectionId,
+            reason = closeReason,
+            failed = state.Failed,
+            flushTimedOut,
+            durationSec = Math.Round((now - state.StartedAt).TotalSeconds, 1),
+            chunks = state.ChunksReceived,
+            audioBytes = state.TotalAudioBytes,
+            zeroChunks = state.ZeroChunks,
+            plates = state.PlatesSentCount,
+            repeats = state.PlatesRepeated,
+            aiWarnings = state.AiWarnings,
+            gaps = state.AudioGaps,
+            longestGapSec = state.LongestGapSeconds,
+            slowForwards = state.SlowForwards,
+            maxForwardMs = state.MaxForwardMs,
+            forwardErrors = state.ForwardErrors,
+            heartbeats = state.Heartbeats,
+            lastChunkAgoSec = lastChunkAgo,
+            aiSid = state.AiSessionId
+        });
+
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<ILiveCheckSessionService>().SaveDiagnosticsAsync(state.SessionId,
+                new LiveSessionDiagnostics(
+                    state.Client?.ClientSessionId, state.AiSessionId, state.Client?.App, state.Client?.Build, state.Client?.Device,
+                    state.ChunksReceived, state.TotalAudioBytes, state.ZeroSeconds, state.LongestZeroSeconds,
+                    state.AudioGaps, state.LongestGapSeconds, state.AiWarnings, state.PlatesRepeated, state.Heartbeats,
+                    Cut(closeReason, 60)),
+                CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "[LiveCheck] Failed to save session diagnostics: Session={SessionId}", state.SessionId);
         }
     }
 
