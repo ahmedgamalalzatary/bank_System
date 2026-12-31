@@ -163,19 +163,19 @@ public class CheckSessionsController : ControllerBase
         return result.StatusCode == 409 ? Conflict(result) : NotFound(result);
     }
 
-    /// <summary>سجل تشخيص الجلسة من الموبايل (JSONL في الـ body، من غير صوت) — خطة 2026-12-31.</summary>
+    /// <summary>سجل تشخيص الجلسة من الموبايل (ملف JSONL في الحقل file، من غير صوت) — خطة 2026-12-31.</summary>
     [HttpPost("{sessionId:guid}/client-log")]
     [RequestSizeLimit(6_000_000)]
     [ProducesResponseType(typeof(ApiResponse<bool>), 200)]
+    [ProducesResponseType(typeof(ApiResponse<object>), 400)]
     [ProducesResponseType(typeof(ApiResponse<object>), 404)]
     [ProducesResponseType(typeof(ApiResponse<object>), 413)]
-    public async Task<IActionResult> UploadClientLog(Guid sessionId, [FromServices] ILiveDiagnosticsService diagnostics,
-        [FromQuery] string? name, CancellationToken cancellationToken)
+    public async Task<IActionResult> UploadClientLog(Guid sessionId, IFormFile? file, [FromServices] ILiveDiagnosticsService diagnostics,
+        CancellationToken cancellationToken)
     {
-        using var buffer = new MemoryStream();
-        await Request.Body.CopyToAsync(buffer, cancellationToken);
-        buffer.Position = 0;
-        var result = await diagnostics.SaveClientLogAsync(sessionId, CurrentUserId, buffer, buffer.Length, name, cancellationToken);
+        if (file is null) return BadRequest(ApiResponse<object>.Fail("الملف مطلوب.", null, 400));
+        await using var stream = file.OpenReadStream();
+        var result = await diagnostics.SaveClientLogAsync(sessionId, CurrentUserId, stream, file.Length, file.FileName, cancellationToken);
         return StatusCode(result.StatusCode, result);
     }
 
